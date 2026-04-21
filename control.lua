@@ -100,6 +100,25 @@ local function update_hover_render(player)
     end
 end
 
+local name_to_original_map = nil
+
+-- Funkcja do odnajdywania oryginalnej nazwy taśmociągu na podstawie wersji "smart"
+local function get_original_belt_name(smart_belt_name)
+    -- Budujemy mapę tylko raz podczas działania gry
+    if not name_to_original_map then
+        name_to_original_map = {}
+        -- W Factorio 2.0 dostęp do prototypów z poziomu control.lua odbywa się przez 'prototypes'
+        for name, prototype in pairs(prototypes.entity) do
+            if prototype.type == "underground-belt" then
+                local prefix = string.gsub(name, "underground.*", "")
+                local mapped_name = prefix .. "smart-linked-belt"
+                name_to_original_map[mapped_name] = name
+            end
+        end
+    end
+    return name_to_original_map[smart_belt_name]
+end
+
 -- Inicjalizacja przy starcie
 script.on_init(function()
     storage.channels = {}
@@ -346,8 +365,18 @@ script.on_event(defines.events.on_gui_click, function(event)
             if not selected_signal and (custom_text == nil or custom_text == "") then
                 player.print({"smart-linked-belts.invalid-channel"})
             else
-                -- NOWOŚĆ: Sprawdzanie limitu dystansu
-                local max_dist = settings.global["smart-linked-belts-max-distance"].value
+                -- Sprawdzanie limitu dystansu dla danego tieru
+                local original_belt_name = get_original_belt_name(entity.name)
+                local max_dist = 0 -- Domyślnie nieskończony, jeśli coś pójdzie nie tak
+                if original_belt_name then
+                    local setting_name = "smart-belts-max-distance-" .. original_belt_name
+                    if settings.global[setting_name] then
+                        max_dist = settings.global[setting_name].value
+                    else
+                        max_dist = 250 -- Fallback limit, gdy nie ma go na liscie w settings.lua
+                    end
+                end
+
                 if max_dist > 0 then
                     local ch_data = storage.channels[new_channel]
                     if ch_data then

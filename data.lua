@@ -4,11 +4,20 @@ log("Ładowanie data.lua dla modu smart-linked-belts...")
 
 -- Funkcja pomocnicza do tworzenia wszystkich poziomów (tierów) taśmociągów
 local function create_smart_belt(prefix, original_belt_name)
+    -- Sprawdzamy, czy wszystkie potrzebne prototypy istnieją, zanim zaczniemy
+    local base_underground = data.raw["underground-belt"][original_belt_name]
+    local base_item = data.raw["item"][original_belt_name]
+    local base_recipe = data.raw["recipe"][original_belt_name]
+
+    if not (base_underground and base_item and base_recipe) then
+        log("Smart Linked Belts: Pomijam tworzenie dla '" .. original_belt_name .. "', ponieważ brakuje jednego z jego bazowych prototypów (encja, przedmiot lub receptura).")
+        return -- Zatrzymujemy funkcję, jeśli czegoś brakuje
+    end
+
     local entity_name = prefix .. "smart-linked-belt"
 
     -- 1. Kopiujemy encję i dopasowujemy jej prędkość oraz animację (kolor taśmy)
     local smart_belt = table.deepcopy(data.raw["linked-belt"]["linked-belt"])
-    local base_underground = data.raw["underground-belt"][original_belt_name]
     
     smart_belt.name = entity_name
     smart_belt.minable = {mining_time = 0.1, result = entity_name}
@@ -23,16 +32,22 @@ local function create_smart_belt(prefix, original_belt_name)
     end
 
     -- 2. Przedmiot w ekwipunku
-    local smart_item = table.deepcopy(data.raw["item"][original_belt_name])
+    local smart_item = table.deepcopy(base_item)
     smart_item.name = entity_name
     smart_item.place_result = entity_name
     smart_item.order = "a[" .. entity_name .. "]"
+    -- Dynamiczne generowanie zlokalizowanej nazwy i opisu
+    -- Tworzy nazwę w stylu: "Inteligentny [Oryginalna nazwa przedmiotu]"
+    smart_item.localised_name = {"", {"smart-linked-belts.smart-prefix"}, " ", base_item.localised_name or original_belt_name}
+    smart_belt.localised_name = smart_item.localised_name
+    smart_belt.localised_description = {"", {"smart-linked-belts.smart-description-prefix"}, " ", base_item.localised_name or original_belt_name}
     
     -- 3. Receptura (bazująca na oryginale + zielone obwody)
-    local smart_recipe = table.deepcopy(data.raw["recipe"][original_belt_name])
+    local smart_recipe = table.deepcopy(base_recipe)
     smart_recipe.name = entity_name
     smart_recipe.result = nil
     smart_recipe.results = {{type = "item", name = entity_name, amount = 2}}
+    smart_recipe.main_product = entity_name -- Aktualizujemy główny produkt, naprawiając błąd ładowania
     
     -- Dodajemy zielone obwody do oryginalnej listy składników
     smart_recipe.ingredients = smart_recipe.ingredients or {}
@@ -57,14 +72,12 @@ local function create_smart_belt(prefix, original_belt_name)
     end
 end
 
--- Generujemy 3 standardowe poziomy
-create_smart_belt("", "underground-belt")
-create_smart_belt("fast-", "fast-underground-belt")
-create_smart_belt("express-", "express-underground-belt")
-
--- Obsługa Factorio 2.0 (jeśli istnieje turbo-taśmociąg, generujemy go)
-if data.raw["underground-belt"]["turbo-underground-belt"] then
-    create_smart_belt("turbo-", "turbo-underground-belt")
+-- Automatyczne generowanie dla WSZYSTKICH dostępnych taśmociągów podziemnych
+for original_name, _ in pairs(data.raw["underground-belt"]) do
+    -- Tworzymy unikalny prefix na podstawie nazwy oryginalnego taśmociągu
+    -- Obsługuje różne konwencje nazewnictwa w modach (np. "fast-underground-belt", "high-speed-underground")
+    local prefix = string.gsub(original_name, "underground.*", "")
+    create_smart_belt(prefix, original_name)
 end
 
 -- 4. Tworzymy własne zdarzenie dla kliknięcia myszą
