@@ -126,6 +126,14 @@ script.on_init(function()
     storage.hover_renders = {}
 end)
 
+-- NOWOŚĆ: Automatyczne odblokowanie nowych receptur (np. dla Odlewni) na istniejących zapisach gry
+script.on_configuration_changed(function(event)
+    for _, force in pairs(game.forces) do
+        -- Ta funkcja ponownie aktywuje efekty zbadanych już technologii, odblokowując nowo dodane receptury
+        force.reset_technology_effects()
+    end
+end)
+
 -- NOWOŚĆ: Wyświetlanie informacji po najechaniu myszą (Hover)
 script.on_event(defines.events.on_selected_entity_changed, function(event)
     local player = game.get_player(event.player_index)

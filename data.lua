@@ -4,10 +4,31 @@ log("Ładowanie data.lua dla modu smart-linked-belts...")
 
 -- Funkcja pomocnicza do tworzenia wszystkich poziomów (tierów) taśmociągów
 local function create_smart_belt(prefix, original_belt_name)
-    -- Sprawdzamy, czy wszystkie potrzebne prototypy istnieją, zanim zaczniemy
     local base_underground = data.raw["underground-belt"][original_belt_name]
     local base_item = data.raw["item"][original_belt_name]
-    local base_recipe = data.raw["recipe"][original_belt_name]
+    
+    -- Szukamy prawdziwej receptury (często w Space Age przepisy mają inną nazwę)
+    local base_recipe_name = original_belt_name
+    local base_recipe = data.raw["recipe"][base_recipe_name]
+    
+    if not base_recipe then
+        for r_name, r in pairs(data.raw.recipe) do
+            if r.result == original_belt_name then
+                base_recipe = r
+                base_recipe_name = r_name
+                break
+            elseif r.results then
+                for _, res in pairs(r.results) do
+                    if (res.name == original_belt_name or res[1] == original_belt_name) then
+                        base_recipe = r
+                        base_recipe_name = r_name
+                        break
+                    end
+                end
+            end
+            if base_recipe then break end
+        end
+    end
 
     if not (base_underground and base_item and base_recipe) then
         log("Smart Linked Belts: Pomijam tworzenie dla '" .. original_belt_name .. "', ponieważ brakuje jednego z jego bazowych prototypów (encja, przedmiot lub receptura).")
@@ -35,38 +56,80 @@ local function create_smart_belt(prefix, original_belt_name)
     local smart_item = table.deepcopy(base_item)
     smart_item.name = entity_name
     smart_item.place_result = entity_name
-    smart_item.order = "a[" .. entity_name .. "]"
+    smart_item.subgroup = base_item.subgroup or "belt"
+    smart_item.order = "z-smart-" .. (base_item.order or entity_name) -- NAPRAWA: Grupuje wszystkie inteligentne taśmociągi razem w poprawnej kolejności
     -- Dynamiczne generowanie zlokalizowanej nazwy i opisu
     -- Tworzy nazwę w stylu: "Inteligentny [Oryginalna nazwa przedmiotu]"
     smart_item.localised_name = {"", {"smart-linked-belts.smart-prefix"}, " ", base_item.localised_name or original_belt_name}
     smart_belt.localised_name = smart_item.localised_name
     smart_belt.localised_description = {"", {"smart-linked-belts.smart-description-prefix"}, " ", base_item.localised_name or original_belt_name}
     
-    -- 3. Receptura (bazująca na oryginale + zielone obwody)
-    local smart_recipe = table.deepcopy(base_recipe)
-    smart_recipe.name = entity_name
-    smart_recipe.result = nil
-    smart_recipe.results = {{type = "item", name = entity_name, amount = 2}}
-    smart_recipe.main_product = entity_name -- Aktualizujemy główny produkt, naprawiając błąd ładowania
+    data:extend({smart_belt, smart_item})
+
+    local created_recipes = {}
+
+    -- 3A. Tworzymy recepturę dla zwykłych automatów (dla WSZYSTKICH tierów, w tym Turbo)
+    local smart_recipe_asm = table.deepcopy(base_recipe)
+    smart_recipe_asm.name = entity_name
+    smart_recipe_asm.result = nil
+    smart_recipe_asm.results = {{type = "item", name = entity_name, amount = 2}}
+    smart_recipe_asm.main_product = entity_name
+    smart_recipe_asm.localised_name = smart_item.localised_name -- NAPRAWA: Zapewnia poprawną nazwę w grze
     
-    -- Dodajemy zielone obwody do oryginalnej listy składników
-    smart_recipe.ingredients = smart_recipe.ingredients or {}
-    table.insert(smart_recipe.ingredients, {type = "item", name = "electronic-circuit", amount = 2})
+    -- NAPRAWA DUPLIKATÓW W ODLEWNI ORAZ BŁĘDU Z PŁYNAMI:
+    -- Taśmociągi Turbo mają domyślnie kategorię "pressing", co powoduje duplikaty.
+    if smart_recipe_asm.category == "pressing" or smart_recipe_asm.category == "metallurgy" then
+        local has_fluid = false
+        if smart_recipe_asm.ingredients then
+            for _, ing in pairs(smart_recipe_asm.ingredients) do
+                if ing.type == "fluid" then
+                    has_fluid = true
+                    break
+                end
+            end
+        end
+        -- Jeśli receptura wymaga płynu (np. smar), musi trafić do "crafting-with-fluid"
+        smart_recipe_asm.category = has_fluid and "crafting-with-fluid" or "crafting"
+    end
     
-    data:extend({smart_belt, smart_item, smart_recipe})
+    smart_recipe_asm.ingredients = smart_recipe_asm.ingredients or {}
+    -- Standardowa ilość zielonych płytek dla zwykłych automatów montażowych
+    table.insert(smart_recipe_asm.ingredients, {type = "item", name = "electronic-circuit", amount = 2})
     
-    -- 4. Przypinamy nową recepturę do technologii, która odblokowuje oryginalny taśmociąg
+    data:extend({smart_recipe_asm})
+    table.insert(created_recipes, smart_recipe_asm.name)
+
+    -- 3B. Tworzymy recepturę dla Odlewni (Foundry)
+    local smart_recipe_foundry = table.deepcopy(base_recipe)
+    smart_recipe_foundry.name = entity_name .. "-foundry"
+    smart_recipe_foundry.result = nil
+    smart_recipe_foundry.results = {{type = "item", name = entity_name, amount = 2}}
+    smart_recipe_foundry.main_product = entity_name
+    smart_recipe_foundry.localised_name = smart_item.localised_name -- NAPRAWA: Brak "Unknown recipe name..."
+    
+    smart_recipe_foundry.category = "metallurgy"
+    smart_recipe_foundry.hide_from_player_crafting = true -- NAPRAWA: Ukrywa duplikat w osobistym menu 'E' u gracza
+    smart_recipe_foundry.ingredients = smart_recipe_foundry.ingredients or {}
+    -- Taśmociągi produkowane w Odlewni wymagają większej ilości zielonych płytek
+    table.insert(smart_recipe_foundry.ingredients, {type = "item", name = "electronic-circuit", amount = 10})
+    
+    data:extend({smart_recipe_foundry})
+    table.insert(created_recipes, smart_recipe_foundry.name)
+    
+    -- 4. Przypinamy nowo utworzone receptury do technologii
     for _, tech in pairs(data.raw.technology) do
         if tech.effects then
             local unlocks_original = false
             for _, effect in pairs(tech.effects) do
-                if effect.type == "unlock-recipe" and effect.recipe == original_belt_name then
+                if effect.type == "unlock-recipe" and effect.recipe == base_recipe_name then
                     unlocks_original = true
                     break
                 end
             end
             if unlocks_original then
-                table.insert(tech.effects, {type = "unlock-recipe", recipe = entity_name})
+                for _, new_rec in pairs(created_recipes) do
+                    table.insert(tech.effects, {type = "unlock-recipe", recipe = new_rec})
+                end
             end
         end
     end
